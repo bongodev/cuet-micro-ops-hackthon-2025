@@ -2,8 +2,8 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
   external_labels:
-    cluster: 'delineate-hackathon'
-    environment: 'production'
+    cluster: "delineate-hackathon"
+    environment: "production"
 
 # Alertmanager configuration (optional)
 alerting:
@@ -17,21 +17,21 @@ rule_files: []
 # Scrape configurations
 scrape_configs:
   # Scrape Prometheus itself
-  - job_name: 'prometheus'
+  - job_name: "prometheus"
     static_configs:
-      - targets: ['localhost:9090']
+      - targets: ["localhost:9090"]
 
   # Scrape the Delineate API application via nginx
-  - job_name: 'delineate-api'
+  - job_name: "delineate-api"
     static_configs:
-      - targets: ['nginx:80']
-    metrics_path: '/metrics'
+      - targets: ["nginx:80"]
+    metrics_path: "/metrics"
     scrape_interval: 10s
     scrape_timeout: 5s
 
   # Scrape Jaeger metrics (if exposed)
-  - job_name: 'jaeger'
+  - job_name: "jaeger"
     static_configs:
-      - targets: ['delineate-jaeger:14269']
-    metrics_path: '/metrics'
+      - targets: ["delineate-jaeger:14269"]
+    metrics_path: "/metrics"
     scrape_interval: 15s

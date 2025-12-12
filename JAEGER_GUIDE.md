@@ -1,6 +1,7 @@
 # Jaeger Distributed Tracing Guide
 
 ## Overview
+
 Jaeger is configured in this project to provide distributed tracing for observability. It captures trace data from your API requests through OpenTelemetry instrumentation.
 
 ## Access Jaeger UI
@@ -16,59 +17,67 @@ Jaeger is configured in this project to provide distributed tracing for observab
 ## Using Jaeger UI
 
 ### 1. **Main Dashboard**
-   - Open http://localhost:16686
-   - You'll see the Jaeger search interface
+
+- Open http://localhost:16686
+- You'll see the Jaeger search interface
 
 ### 2. **Search for Traces**
-   
-   **By Service:**
-   - Select Service: `delineate-hackathon-challenge`
-   - Click "Find Traces"
 
-   **By Operation:**
-   - Operations correspond to HTTP endpoints:
-     - `GET /health`
-     - `POST /v1/download/check`
-     - `POST /v1/download/initiate`
-     - `GET /v1/download/status/:jobId`
+**By Service:**
 
-   **By Tags:**
-   - Filter by HTTP method, status code, etc.
-   - Example tags:
-     - `http.method=POST`
-     - `http.status_code=200`
-     - `http.status_code=500` (for errors)
+- Select Service: `delineate-hackathon-challenge`
+- Click "Find Traces"
+
+**By Operation:**
+
+- Operations correspond to HTTP endpoints:
+  - `GET /health`
+  - `POST /v1/download/check`
+  - `POST /v1/download/initiate`
+  - `GET /v1/download/status/:jobId`
+
+**By Tags:**
+
+- Filter by HTTP method, status code, etc.
+- Example tags:
+  - `http.method=POST`
+  - `http.status_code=200`
+  - `http.status_code=500` (for errors)
 
 ### 3. **View Trace Details**
 
-   When you click on a trace, you'll see:
-   
-   - **Timeline View**: Visual representation of spans
-   - **Span Duration**: How long each operation took
-   - **Tags**: Metadata about the request (method, URL, status)
-   - **Logs**: Event logs within spans
-   - **Process Info**: Service information
+When you click on a trace, you'll see:
+
+- **Timeline View**: Visual representation of spans
+- **Span Duration**: How long each operation took
+- **Tags**: Metadata about the request (method, URL, status)
+- **Logs**: Event logs within spans
+- **Process Info**: Service information
 
 ### 4. **Common Workflows**
 
-   **Finding Slow Requests:**
-   1. Set "Min Duration" filter (e.g., 1s)
-   2. Click "Find Traces"
-   3. Sort by duration to find slowest traces
+**Finding Slow Requests:**
 
-   **Debugging Errors:**
-   1. Search with tag: `error=true`
-   2. Or filter by `http.status_code=500`
-   3. Click on error traces to see details
+1.  Set "Min Duration" filter (e.g., 1s)
+2.  Click "Find Traces"
+3.  Sort by duration to find slowest traces
 
-   **Analyzing Request Flow:**
-   1. Click on any trace
-   2. Expand spans to see the full request lifecycle
-   3. Check span durations to identify bottlenecks
+**Debugging Errors:**
+
+1.  Search with tag: `error=true`
+2.  Or filter by `http.status_code=500`
+3.  Click on error traces to see details
+
+**Analyzing Request Flow:**
+
+1.  Click on any trace
+2.  Expand spans to see the full request lifecycle
+3.  Check span durations to identify bottlenecks
 
 ## Example: Trace a Request
 
 ### Generate Test Traffic:
+
 ```bash
 # Make some API calls to generate traces
 curl -X POST http://localhost/v1/download/check \
@@ -81,6 +90,7 @@ curl -X POST http://localhost/v1/download/initiate \
 ```
 
 ### View in Jaeger:
+
 1. Open http://localhost:16686
 2. Service: `delineate-hackathon-challenge`
 3. Operation: `POST /v1/download/initiate`
@@ -90,12 +100,14 @@ curl -X POST http://localhost/v1/download/initiate \
 ## Trace Fields Explained
 
 ### Span Information:
+
 - **Service Name**: `delineate-hackathon-challenge`
 - **Operation Name**: HTTP endpoint (e.g., `POST /v1/download/check`)
 - **Duration**: Time taken for the operation
 - **Start Time**: When the span began
 
 ### Tags Available:
+
 - `http.method`: GET, POST, etc.
 - `http.url`: Full request URL
 - `http.status_code`: Response status (200, 400, 500)
@@ -105,44 +117,53 @@ curl -X POST http://localhost/v1/download/initiate \
 ### Finding Specific Traces:
 
 **By Request ID:**
+
 - Each request has a `x-request-id` header
 - Search using trace ID if you have it
 
 **By Time Range:**
+
 - Adjust "Lookback" dropdown
 - Options: 1h, 2h, 6h, 12h, 24h, 2d
 
 **By Duration:**
+
 - Min Duration: Find slow requests (e.g., >5s)
 - Max Duration: Find quick requests (e.g., <100ms)
 
 ## Advanced Features
 
 ### 1. **Compare Traces**
-   - Select multiple traces (checkbox)
-   - Click "Compare" button
-   - See side-by-side comparison
+
+- Select multiple traces (checkbox)
+- Click "Compare" button
+- See side-by-side comparison
 
 ### 2. **System Architecture**
-   - Click "System Architecture" tab
-   - See service dependency graph
-   - Visualize request flow between services
+
+- Click "System Architecture" tab
+- See service dependency graph
+- Visualize request flow between services
 
 ### 3. **Trace Graph**
-   - View trace as a graph
-   - See parent-child span relationships
+
+- View trace as a graph
+- See parent-child span relationships
 
 ## Integration with Other Tools
 
 ### Jaeger + Grafana:
+
 - Grafana dashboard can link to Jaeger traces
 - Click trace IDs to jump to Jaeger
 
 ### Jaeger + Sentry:
+
 - Both capture errors independently
 - Cross-reference trace IDs with Sentry events
 
 ### Jaeger + Prometheus:
+
 - Prometheus: Metrics (what and how much)
 - Jaeger: Traces (why and where)
 - Use together for full observability
@@ -195,16 +216,19 @@ Then open http://localhost:16686 and search for recent traces.
 ## Troubleshooting
 
 **No traces showing:**
+
 - Check if API is running: `docker ps | grep delineate-app`
 - Verify Jaeger is running: `docker ps | grep jaeger`
 - Check OTEL endpoint in .env: `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`
 - Make sure you've made some API requests recently
 
 **Traces are old:**
+
 - Increase lookback time range
 - Generate new traffic
 
 **Missing spans:**
+
 - Check API logs: `docker logs delineate-app`
 - Verify OpenTelemetry configuration in code
 

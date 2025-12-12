@@ -51,11 +51,13 @@ Access the comprehensive observability dashboard at [http://localhost:5173](http
 ## 🎯 Challenges Completed
 
 ### ✅ Challenge 1: RustFS S3 Integration (MEDIUM)
+
 - Integrated RustFS S3-compatible storage
 - Automated bucket creation on startup
 - Health checks with storage connectivity verification
 
 ### ✅ Challenge 2: Long-Running Download Architecture (HARD)
+
 - Implemented polling pattern with BullMQ + Redis
 - Background worker for async processing
 - Presigned URLs for direct S3 downloads
@@ -63,12 +65,14 @@ Access the comprehensive observability dashboard at [http://localhost:5173](http
 - See [ARCHITECTURE.md](./ARCHITECTURE.md) for details
 
 ### ✅ Challenge 3: CI/CD Pipeline (MEDIUM)
+
 - GitHub Actions workflow with lint, test, build
 - Automated deployment to production VM
 - Docker image caching and security scanning
 - Zero-downtime deployments
 
 ### ✅ Challenge 4: Observability Dashboard (HARD - BONUS)
+
 - React dashboard with real-time job monitoring
 - Prometheus metrics collection
 - Grafana visualization
@@ -625,16 +629,16 @@ npm run docker:prod  # Start with Docker (production)
 
 ## API Endpoints (Challenge 2)
 
-| Method | Endpoint                      | Description                         |
-| ------ | ----------------------------- | ----------------------------------- |
-| GET    | `/`                           | Welcome message                     |
-| GET    | `/health`                     | Health check with storage status    |
-| POST   | `/v1/download/initiate`       | Initiate download job (returns jobId) |
-| GET    | `/v1/download/status/:jobId`  | Poll job status and progress        |
-| GET    | `/v1/download/:jobId`         | Get presigned download URL          |
-| POST   | `/v1/download/check`          | Check single file availability      |
-| POST   | `/v1/download/start`          | Legacy: direct download endpoint    |
-| GET    | `/metrics`                    | Prometheus metrics                  |
+| Method | Endpoint                     | Description                           |
+| ------ | ---------------------------- | ------------------------------------- |
+| GET    | `/`                          | Welcome message                       |
+| GET    | `/health`                    | Health check with storage status      |
+| POST   | `/v1/download/initiate`      | Initiate download job (returns jobId) |
+| GET    | `/v1/download/status/:jobId` | Poll job status and progress          |
+| GET    | `/v1/download/:jobId`        | Get presigned download URL            |
+| POST   | `/v1/download/check`         | Check single file availability        |
+| POST   | `/v1/download/start`         | Legacy: direct download endpoint      |
+| GET    | `/metrics`                   | Prometheus metrics                    |
 
 ### Testing the Polling Pattern
 
@@ -695,7 +699,7 @@ curl http://localhost:3000/health
 Add these secrets to your GitHub repository (Settings → Secrets and variables → Actions):
 
 | Secret Name       | Description                              | Example Value                    |
-|-------------------|------------------------------------------|----------------------------------|
+| ----------------- | ---------------------------------------- | -------------------------------- |
 | `SSH_PRIVATE_KEY` | SSH private key for deployment           | Contents of `secrets/web-kp.pem` |
 | `SENTRY_DSN`      | Sentry DSN for error tracking (optional) | `https://...@sentry.io/...`      |
 
@@ -813,6 +817,7 @@ Access Grafana at http://localhost:3001 (or http://36.255.71.22:3001 in producti
 - **Password**: admin123
 
 Pre-configured dashboards include:
+
 - System health overview
 - Download jobs by status
 - HTTP request rates and latency
@@ -868,6 +873,7 @@ For contributors working on this project:
 ### Code Quality
 
 The project uses:
+
 - **ESLint** for code linting
 - **Prettier** for code formatting
 - **TypeScript** for type safety

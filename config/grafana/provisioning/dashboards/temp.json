@@ -1,11 +1,7 @@
 {
   "uid": "PBFA97CFB590B2093",
   "title": "Delineate Hackathon - Observability Dashboard",
-  "tags": [
-    "delineate",
-    "downloads",
-    "observability"
-  ],
+  "tags": ["delineate", "downloads", "observability"],
   "timezone": "browser",
   "editable": true,
   "graphTooltip": 1,

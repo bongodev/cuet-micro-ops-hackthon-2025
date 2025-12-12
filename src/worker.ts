@@ -1,22 +1,21 @@
 /**
  * Background Worker for Download Jobs (Challenge 2)
- * 
+ *
  * This worker processes download jobs from the Redis queue using BullMQ.
  * It handles file processing, S3 uploads, progress reporting, and retries.
  */
 
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { Worker  } from "bullmq";
-import type {Job} from "bullmq";
+import { Worker } from "bullmq";
+import type { Job } from "bullmq";
 import { z } from "zod";
-import {
-  createRedisConnection
-  
-  
-  
+import { createRedisConnection } from "./queue.ts";
+import type {
+  DownloadJobData,
+  DownloadJobProgress,
+  DownloadJobResult,
 } from "./queue.ts";
-import type {DownloadJobData, DownloadJobProgress, DownloadJobResult} from "./queue.ts";
 
 // Helper for optional URL that treats empty string as undefined
 const optionalUrl = z
@@ -90,7 +89,7 @@ const generateMockFileContent = (fileId: number): Buffer => {
 
 // Process download job
 const processDownloadJob = async (
-  job: Job<DownloadJobData>
+  job: Job<DownloadJobData>,
 ): Promise<DownloadJobResult> => {
   const { jobId, fileId } = job.data;
   const startTime = Date.now();
@@ -148,7 +147,7 @@ const processDownloadJob = async (
           jobId: jobId,
           generatedAt: new Date().toISOString(),
         },
-      })
+      }),
     );
 
     // Stage 5: Generating presigned URL (90%)
@@ -164,7 +163,7 @@ const processDownloadJob = async (
         Bucket: env.S3_BUCKET_NAME,
         Key: s3Key,
       }),
-      { expiresIn: 3600 }
+      { expiresIn: 3600 },
     );
 
     // Stage 6: Complete (100%)
@@ -175,7 +174,7 @@ const processDownloadJob = async (
 
     const processingTimeMs = Date.now() - startTime;
     console.log(
-      `[Worker] Job ${jobId} completed: file_id=${String(fileId)}, time=${String(processingTimeMs)}ms, size=${String(fileContent.length)} bytes`
+      `[Worker] Job ${jobId} completed: file_id=${String(fileId)}, time=${String(processingTimeMs)}ms, size=${String(fileContent.length)} bytes`,
     );
 
     return {
@@ -189,7 +188,8 @@ const processDownloadJob = async (
     };
   } catch (error: unknown) {
     const processingTimeMs = Date.now() - startTime;
-    const errorMessage = error instanceof Error ? error.message : "Unknown error";
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown error";
     console.error(`[Worker] Job ${jobId} failed:`, errorMessage);
 
     return {
@@ -206,7 +206,6 @@ const processDownloadJob = async (
 // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 const connection = createRedisConnection(env.REDIS_URL);
 
- 
 const worker = new Worker<DownloadJobData, DownloadJobResult>(
   "downloads",
   processDownloadJob,
@@ -218,7 +217,7 @@ const worker = new Worker<DownloadJobData, DownloadJobResult>(
       max: 10, // Max 10 jobs
       duration: 1000, // Per second
     },
-  }
+  },
 );
 
 // Worker event handlers

@@ -15,8 +15,8 @@ import { timeout } from "hono/timeout";
 import { rateLimiter } from "hono-rate-limiter";
 // Challenge 2: Queue management
 import promClient from "prom-client";
-import { createDownloadQueue, getJobStatus  } from "./queue.ts";
-import type {DownloadJobData} from "./queue.ts";
+import { createDownloadQueue, getJobStatus } from "./queue.ts";
+import type { DownloadJobData } from "./queue.ts";
 // Challenge 4: Prometheus metrics
 
 // Helper for optional URL that treats empty string as undefined
@@ -162,12 +162,12 @@ app.use(async (c, next) => {
   const start = Date.now();
   const path = c.req.path;
   const method = c.req.method;
-  
+
   await next();
-  
+
   const duration = (Date.now() - start) / 1000; // Convert to seconds
   const status = c.res.status;
-  
+
   // Record histogram for request duration
   httpRequestDuration.observe(
     {
@@ -175,7 +175,7 @@ app.use(async (c, next) => {
       route: path,
       status_code: status.toString(),
     },
-    duration
+    duration,
   );
 });
 
@@ -585,28 +585,28 @@ const downloadCheckRoute = createRoute({
 
 app.openapi(downloadInitiateRoute, async (c) => {
   const { file_ids } = c.req.valid("json");
-  
+
   // Challenge 2: Queue jobs instead of processing synchronously
   // For now, we'll queue just the first file_id as a demo (can be extended to batch)
   const fileId = file_ids[0];
   const jobId = crypto.randomUUID();
-  
+
   const jobData: DownloadJobData = {
     jobId,
     fileId,
     timestamp: Date.now(),
   };
-  
+
   // Add job to queue
   await downloadQueue.add(`download-${jobId}`, jobData, {
     jobId, // Use our UUID as BullMQ job ID
   });
-  
+
   // Increment metrics
   downloadJobsTotal.inc({ status: "queued" });
-  
+
   console.log(`[API] Job ${jobId} queued for file_id=${String(fileId)}`);
-  
+
   return c.json(
     {
       jobId,
@@ -778,7 +778,7 @@ app.openapi(downloadStatusRoute, async (c) => {
         message: "Job not found",
         requestId: c.get("requestId"),
       },
-      404
+      404,
     );
   }
 
@@ -853,7 +853,7 @@ app.openapi(downloadGetRoute, async (c) => {
         message: "Job not found",
         requestId: c.get("requestId"),
       },
-      404
+      404,
     );
   }
 
@@ -864,7 +864,7 @@ app.openapi(downloadGetRoute, async (c) => {
         jobId,
         downloadUrl: status.result.downloadUrl,
       },
-      200
+      200,
     );
 
     // Option 2: Redirect to presigned URL (uncomment if preferred)
@@ -878,7 +878,7 @@ app.openapi(downloadGetRoute, async (c) => {
         message: status.error ?? "Download job failed",
         requestId: c.get("requestId"),
       },
-      404
+      404,
     );
   }
 
@@ -889,7 +889,7 @@ app.openapi(downloadGetRoute, async (c) => {
       message: "Job is still processing",
       state: status.state,
     },
-    202
+    202,
   );
 });
 
@@ -915,11 +915,20 @@ if (env.NODE_ENV !== "production") {
   app.get("/docs", Scalar({ url: "/openapi" }));
 } else {
   // Production: redirect to API info
-  app.get("/docs", (c) => c.json({ 
-    message: "API documentation is only available in development mode",
-    api_version: "1.0.0",
-    endpoints: ["/health", "/metrics", "/v1/download/check", "/v1/download/initiate", "/v1/download/start", "/v1/download/status/:jobId"]
-  }));
+  app.get("/docs", (c) =>
+    c.json({
+      message: "API documentation is only available in development mode",
+      api_version: "1.0.0",
+      endpoints: [
+        "/health",
+        "/metrics",
+        "/v1/download/check",
+        "/v1/download/initiate",
+        "/v1/download/start",
+        "/v1/download/status/:jobId",
+      ],
+    }),
+  );
 }
 
 // Graceful shutdown handler
@@ -955,7 +964,7 @@ const updateQueueMetrics = async () => {
     const active = await downloadQueue.getActiveCount();
     const completed = await downloadQueue.getCompletedCount();
     const failed = await downloadQueue.getFailedCount();
-    
+
     redisQueueLength.set({ state: "waiting" }, waiting);
     redisQueueLength.set({ state: "active" }, active);
     redisQueueLength.set({ state: "completed" }, completed);
@@ -977,7 +986,7 @@ const server = serve(
     if (env.NODE_ENV !== "production") {
       console.log(`API docs: http://localhost:${String(info.port)}/docs`);
     }
-    
+
     // Update queue metrics every 10 seconds
     setInterval(() => {
       updateQueueMetrics().catch(console.error);

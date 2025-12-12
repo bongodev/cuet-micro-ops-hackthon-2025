@@ -177,11 +177,11 @@ flowchart LR
 
 # 9. Summary
 
-* Fully supports long-running tasks without proxy timeouts
-* Polling pattern keeps system simple & compatible
-* Background workers ensure scalable processing
-* Presigned URLs enable large high-performance downloads
-* Redis + BullMQ provide retries, durability, and progress storage
-* Architecture is horizontally scalable
+- Fully supports long-running tasks without proxy timeouts
+- Polling pattern keeps system simple & compatible
+- Background workers ensure scalable processing
+- Presigned URLs enable large high-performance downloads
+- Redis + BullMQ provide retries, durability, and progress storage
+- Architecture is horizontally scalable
 
 ---

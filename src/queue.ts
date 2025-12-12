@@ -1,6 +1,6 @@
 /**
  * Queue Management for Long-Running Downloads (Challenge 2)
- * 
+ *
  * This module implements the polling pattern using BullMQ and Redis.
  * It provides job queue functionality for asynchronous download processing.
  */
@@ -43,11 +43,12 @@ export const createRedisConnection = (url: string): Redis => {
 };
 
 // Create download queue
-export const createDownloadQueue = (redisUrl: string): Queue<DownloadJobData> => {
+export const createDownloadQueue = (
+  redisUrl: string,
+): Queue<DownloadJobData> => {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
   const connection = createRedisConnection(redisUrl);
-  
-   
+
   return new Queue<DownloadJobData>("downloads", {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     connection,
@@ -71,7 +72,7 @@ export const createDownloadQueue = (redisUrl: string): Queue<DownloadJobData> =>
 // Get job status with details
 export const getJobStatus = async (
   queue: Queue<DownloadJobData>,
-  jobId: string
+  jobId: string,
 ): Promise<{
   jobId: string;
   state: "pending" | "processing" | "completed" | "failed" | "unknown";
@@ -81,7 +82,7 @@ export const getJobStatus = async (
 }> => {
   try {
     const job = await queue.getJob(jobId);
-    
+
     if (!job) {
       return {
         jobId,
@@ -91,9 +92,14 @@ export const getJobStatus = async (
 
     const state = await job.getState();
     const progress = job.progress as DownloadJobProgress | undefined;
-    
-    let mappedState: "pending" | "processing" | "completed" | "failed" | "unknown";
-    
+
+    let mappedState:
+      | "pending"
+      | "processing"
+      | "completed"
+      | "failed"
+      | "unknown";
+
     switch (state) {
       case "waiting":
       case "delayed":
