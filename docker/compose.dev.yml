@@ -1,10 +1,83 @@
 name: delineate
 
 services:
+  # Nginx Reverse Proxy with Rate Limiting
+  nginx:
+    image: nginx:alpine
+    container_name: delineate-nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ../config/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - delineate-app
+      - delineate-frontend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # RustFS - S3-compatible storage (Challenge 1)
+  rustfs:
+    image: rustfs/rustfs:1.0.0-alpha.70
+    container_name: delineate-rustfs
+    ports:
+      - "9000:9000"
+    environment:
+      - RUSTFS_ROOT=/data
+      - RUSTFS_ACCESS_KEY=admin
+      - RUSTFS_SECRET_KEY=admin123
+    volumes:
+      - ../data/rustfs:/data
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # Bucket initialization service (Challenge 1)
+  rustfs-init:
+    image: amazon/aws-cli:latest
+    container_name: delineate-rustfs-init
+    environment:
+      - AWS_ACCESS_KEY_ID=admin
+      - AWS_SECRET_ACCESS_KEY=admin123
+      - AWS_DEFAULT_REGION=us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Waiting for RustFS to be ready..."
+        sleep 5
+        echo "Creating bucket 'downloads'..."
+        aws --endpoint-url=http://rustfs:9000 s3 mb s3://downloads 2>/dev/null || echo "Bucket already exists"
+        echo "Bucket initialization complete!"
+    depends_on:
+      rustfs:
+        condition: service_healthy
+
+  # Redis for job queue (Challenge 2)
+  redis:
+    image: redis:7-alpine
+    container_name: delineate-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - ../data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
   delineate-app:
     build:
       context: ..
       dockerfile: docker/Dockerfile.dev
+    container_name: delineate-app
+    command: node --experimental-transform-types --watch src/index.ts
     ports:
       - "3000:3000"
     volumes:
@@ -14,13 +87,139 @@ services:
     environment:
       - NODE_ENV=development
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://delineate-jaeger:4318
+      - S3_ENDPOINT=http://rustfs:9000
+      - S3_ACCESS_KEY_ID=admin
+      - S3_SECRET_ACCESS_KEY=admin123
+      - S3_BUCKET_NAME=downloads
+      - S3_FORCE_PATH_STYLE=true
+      - REDIS_URL=redis://redis:6379
     depends_on:
-      - delineate-jaeger
+      rustfs:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      delineate-jaeger:
+        condition: service_started
+
+  # Worker for background jobs (Challenge 2)
+  delineate-worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.dev
+    container_name: delineate-worker
+    command: node --experimental-transform-types src/worker.ts
+    volumes:
+      - ../src:/app/src
+    env_file:
+      - ../.env
+    environment:
+      - NODE_ENV=development
+      - S3_ENDPOINT=http://rustfs:9000
+      - S3_ACCESS_KEY_ID=admin
+      - S3_SECRET_ACCESS_KEY=admin123
+      - S3_BUCKET_NAME=downloads
+      - S3_FORCE_PATH_STYLE=true
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      rustfs:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   delineate-jaeger:
     image: jaegertracing/all-in-one:latest
+    container_name: delineate-jaeger
     ports:
       - "16686:16686"
       - "4318:4318"
     environment:
       - COLLECTOR_OTLP_ENABLED=true
+
+  # Prometheus for metrics (Challenge 4)
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: delineate-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ../config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../data/prometheus:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.console.libraries=/usr/share/prometheus/console_libraries"
+      - "--web.console.templates=/usr/share/prometheus/consoles"
+      - "--web.enable-lifecycle"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--quiet",
+          "--tries=1",
+          "--spider",
+          "http://localhost:9090/-/healthy",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      - delineate-app
+
+  # Grafana for visualization (Challenge 4)
+  grafana:
+    image: grafana/grafana:latest
+    container_name: delineate-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin123
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=http://localhost:3001
+      - GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=redis-datasource
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/provisioning/dashboards/delineate-dashboard.json
+    volumes:
+      - ../config/grafana/provisioning:/etc/grafana/provisioning
+      - ../data/grafana:/var/lib/grafana
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--quiet",
+          "--tries=1",
+          "--spider",
+          "http://localhost:3000/api/health",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    depends_on:
+      prometheus:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
+  # Frontend app (Challenge 4)
+  delineate-frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile.dev
+    container_name: delineate-frontend
+    expose:
+      - "5173"
+    volumes:
+      - ../frontend/src:/app/src
+    env_file:
+      - ../.env
+    environment:
+      - VITE_API_URL=http://localhost:3000
+      - VITE_SENTRY_DSN=${VITE_SENTRY_DSN}
+    depends_on:
+      - delineate-app

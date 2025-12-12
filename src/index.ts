@@ -13,6 +13,11 @@ import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
 import { timeout } from "hono/timeout";
 import { rateLimiter } from "hono-rate-limiter";
+// Challenge 2: Queue management
+import promClient from "prom-client";
+import { createDownloadQueue, getJobStatus } from "./queue.ts";
+import type { DownloadJobData } from "./queue.ts";
+// Challenge 4: Prometheus metrics
 
 // Helper for optional URL that treats empty string as undefined
 const optionalUrl = z
@@ -33,8 +38,13 @@ const EnvSchema = z.object({
   S3_ENDPOINT: optionalUrl,
   S3_BUCKET_NAME: z.string().default(""),
   S3_FORCE_PATH_STYLE: z.coerce.boolean().default(false),
+  // Redis configuration (Challenge 2)
+  REDIS_URL: z.string().default("redis://localhost:6379"),
   SENTRY_DSN: optionalUrl,
   OTEL_EXPORTER_OTLP_ENDPOINT: optionalUrl,
+  // Prometheus metrics (Challenge 4)
+  METRICS_ENABLED: z.coerce.boolean().default(true),
+  METRICS_PORT: z.coerce.number().int().min(1).max(65535).default(9091),
   REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30000),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60000),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).default(100),
@@ -63,6 +73,35 @@ const s3Client = new S3Client({
       },
     }),
   forcePathStyle: env.S3_FORCE_PATH_STYLE,
+});
+
+// Initialize download queue (Challenge 2)
+const downloadQueue = createDownloadQueue(env.REDIS_URL);
+
+// Initialize Prometheus metrics (Challenge 4)
+const register = new promClient.Registry();
+promClient.collectDefaultMetrics({ register });
+
+// Custom metrics
+const httpRequestDuration = new promClient.Histogram({
+  name: "http_request_duration_seconds",
+  help: "Duration of HTTP requests in seconds",
+  labelNames: ["method", "route", "status_code"],
+  registers: [register],
+});
+
+const downloadJobsTotal = new promClient.Counter({
+  name: "download_jobs_total",
+  help: "Total number of download jobs initiated",
+  labelNames: ["status"],
+  registers: [register],
+});
+
+const redisQueueLength = new promClient.Gauge({
+  name: "redis_queue_length",
+  help: "Number of jobs in the Redis queue",
+  labelNames: ["state"],
+  registers: [register],
 });
 
 // Initialize OpenTelemetry SDK
@@ -117,6 +156,28 @@ app.use(
       "anonymous",
   }),
 );
+
+// Prometheus metrics middleware - record HTTP request duration
+app.use(async (c, next) => {
+  const start = Date.now();
+  const path = c.req.path;
+  const method = c.req.method;
+
+  await next();
+
+  const duration = (Date.now() - start) / 1000; // Convert to seconds
+  const status = c.res.status;
+
+  // Record histogram for request duration
+  httpRequestDuration.observe(
+    {
+      method,
+      route: path,
+      status_code: status.toString(),
+    },
+    duration,
+  );
+});
 
 // OpenTelemetry middleware
 app.use(
@@ -251,6 +312,40 @@ const DownloadStartResponseSchema = z
     message: z.string().openapi({ description: "Status message" }),
   })
   .openapi("DownloadStartResponse");
+
+// Challenge 2: New API Schemas for Long-Running Downloads
+const DownloadStatusParamSchema = z.object({
+  jobId: z.string().openapi({ description: "Job ID to check status for" }),
+});
+
+const DownloadStatusResponseSchema = z
+  .object({
+    jobId: z.string(),
+    state: z.enum(["pending", "processing", "completed", "failed", "unknown"]),
+    progress: z
+      .number()
+      .int()
+      .min(0)
+      .max(100)
+      .optional()
+      .openapi({ description: "Progress percentage (0-100)" }),
+    fileId: z.number().int().optional(),
+    error: z.string().optional(),
+    downloadUrl: z
+      .string()
+      .optional()
+      .openapi({ description: "Presigned download URL if completed" }),
+    size: z
+      .number()
+      .int()
+      .optional()
+      .openapi({ description: "File size in bytes if completed" }),
+  })
+  .openapi("DownloadStatusResponse");
+
+const DownloadGetParamSchema = z.object({
+  jobId: z.string().openapi({ description: "Job ID to download" }),
+});
 
 // Input sanitization for S3 keys - prevent path traversal
 const sanitizeS3Key = (fileId: number): string => {
@@ -488,16 +583,37 @@ const downloadCheckRoute = createRoute({
   },
 });
 
-app.openapi(downloadInitiateRoute, (c) => {
+app.openapi(downloadInitiateRoute, async (c) => {
   const { file_ids } = c.req.valid("json");
+
+  // Challenge 2: Queue jobs instead of processing synchronously
+  // For now, we'll queue just the first file_id as a demo (can be extended to batch)
+  const fileId = file_ids[0];
   const jobId = crypto.randomUUID();
+
+  const jobData: DownloadJobData = {
+    jobId,
+    fileId,
+    timestamp: Date.now(),
+  };
+
+  // Add job to queue
+  await downloadQueue.add(`download-${jobId}`, jobData, {
+    jobId, // Use our UUID as BullMQ job ID
+  });
+
+  // Increment metrics
+  downloadJobsTotal.inc({ status: "queued" });
+
+  console.log(`[API] Job ${jobId} queued for file_id=${String(fileId)}`);
+
   return c.json(
     {
       jobId,
       status: "queued" as const,
       totalFileIds: file_ids.length,
     },
-    200,
+    202, // 202 Accepted - job queued for processing
   );
 });
 
@@ -619,7 +735,171 @@ app.openapi(downloadStartRoute, async (c) => {
   }
 });
 
-// OpenAPI spec endpoint (disabled in production)
+// Challenge 2: Download Status Route
+const downloadStatusRoute = createRoute({
+  method: "get",
+  path: "/v1/download/status/{jobId}",
+  tags: ["Download"],
+  summary: "Get download job status",
+  description:
+    "Returns the current status of a download job including progress, state, and result if completed",
+  request: {
+    params: DownloadStatusParamSchema,
+  },
+  responses: {
+    200: {
+      description: "Job status retrieved",
+      content: {
+        "application/json": {
+          schema: DownloadStatusResponseSchema,
+        },
+      },
+    },
+    404: {
+      description: "Job not found",
+      content: {
+        "application/json": {
+          schema: ErrorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
+app.openapi(downloadStatusRoute, async (c) => {
+  const { jobId } = c.req.valid("param");
+
+  const status = await getJobStatus(downloadQueue, jobId);
+
+  if (status.state === "unknown") {
+    return c.json(
+      {
+        error: "Not Found",
+        message: "Job not found",
+        requestId: c.get("requestId"),
+      },
+      404,
+    );
+  }
+
+  const response: z.infer<typeof DownloadStatusResponseSchema> = {
+    jobId: status.jobId,
+    state: status.state,
+    progress: status.progress,
+    fileId: status.result?.fileId,
+    error: status.error,
+    downloadUrl: status.result?.downloadUrl,
+    size: status.result?.size,
+  };
+
+  return c.json(response, 200);
+});
+
+// Challenge 2: Download File Route (returns presigned URL or redirects)
+const downloadGetRoute = createRoute({
+  method: "get",
+  path: "/v1/download/{jobId}",
+  tags: ["Download"],
+  summary: "Download file by job ID",
+  description:
+    "Returns a presigned URL for the completed download or redirects to it",
+  request: {
+    params: DownloadGetParamSchema,
+  },
+  responses: {
+    200: {
+      description: "Download URL returned",
+      content: {
+        "application/json": {
+          schema: z.object({
+            jobId: z.string(),
+            downloadUrl: z.string(),
+          }),
+        },
+      },
+    },
+    202: {
+      description: "Job still processing",
+      content: {
+        "application/json": {
+          schema: z.object({
+            jobId: z.string(),
+            message: z.string(),
+            state: z.string(),
+          }),
+        },
+      },
+    },
+    404: {
+      description: "Job not found or failed",
+      content: {
+        "application/json": {
+          schema: ErrorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
+app.openapi(downloadGetRoute, async (c) => {
+  const { jobId } = c.req.valid("param");
+
+  const status = await getJobStatus(downloadQueue, jobId);
+
+  if (status.state === "unknown") {
+    return c.json(
+      {
+        error: "Not Found",
+        message: "Job not found",
+        requestId: c.get("requestId"),
+      },
+      404,
+    );
+  }
+
+  if (status.state === "completed" && status.result?.downloadUrl) {
+    // Option 1: Return the presigned URL as JSON
+    return c.json(
+      {
+        jobId,
+        downloadUrl: status.result.downloadUrl,
+      },
+      200,
+    );
+
+    // Option 2: Redirect to presigned URL (uncomment if preferred)
+    // return c.redirect(status.result.downloadUrl, 302);
+  }
+
+  if (status.state === "failed") {
+    return c.json(
+      {
+        error: "Download Failed",
+        message: status.error ?? "Download job failed",
+        requestId: c.get("requestId"),
+      },
+      404,
+    );
+  }
+
+  // Job still processing
+  return c.json(
+    {
+      jobId,
+      message: "Job is still processing",
+      state: status.state,
+    },
+    202,
+  );
+});
+
+// Challenge 4: Prometheus metrics endpoint
+app.get("/metrics", async (c) => {
+  c.header("Content-Type", register.contentType);
+  return c.text(await register.metrics());
+});
+
+// OpenAPI spec endpoint (disabled in production for security)
 if (env.NODE_ENV !== "production") {
   app.doc("/openapi", {
     openapi: "3.0.0",
@@ -633,6 +913,22 @@ if (env.NODE_ENV !== "production") {
 
   // Scalar API docs
   app.get("/docs", Scalar({ url: "/openapi" }));
+} else {
+  // Production: redirect to API info
+  app.get("/docs", (c) =>
+    c.json({
+      message: "API documentation is only available in development mode",
+      api_version: "1.0.0",
+      endpoints: [
+        "/health",
+        "/metrics",
+        "/v1/download/check",
+        "/v1/download/initiate",
+        "/v1/download/start",
+        "/v1/download/status/:jobId",
+      ],
+    }),
+  );
 }
 
 // Graceful shutdown handler
@@ -661,6 +957,23 @@ const gracefulShutdown = (server: ServerType) => (signal: string) => {
   });
 };
 
+// Periodically update queue metrics
+const updateQueueMetrics = async () => {
+  try {
+    const waiting = await downloadQueue.getWaitingCount();
+    const active = await downloadQueue.getActiveCount();
+    const completed = await downloadQueue.getCompletedCount();
+    const failed = await downloadQueue.getFailedCount();
+
+    redisQueueLength.set({ state: "waiting" }, waiting);
+    redisQueueLength.set({ state: "active" }, active);
+    redisQueueLength.set({ state: "completed" }, completed);
+    redisQueueLength.set({ state: "failed" }, failed);
+  } catch (error) {
+    console.error("Error updating queue metrics:", error);
+  }
+};
+
 // Start server
 const server = serve(
   {
@@ -673,6 +986,12 @@ const server = serve(
     if (env.NODE_ENV !== "production") {
       console.log(`API docs: http://localhost:${String(info.port)}/docs`);
     }
+
+    // Update queue metrics every 10 seconds
+    setInterval(() => {
+      updateQueueMetrics().catch(console.error);
+    }, 10000);
+    updateQueueMetrics().catch(console.error); // Initial update
   },
 );
 
