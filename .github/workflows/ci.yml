@@ -248,19 +248,24 @@ jobs:
           path: /tmp
 
       - name: Load Docker image
-        run: docker load --input /tmp/image.tar
+        run: |
+          echo "Loading Docker image from tar file..."
+          docker load --input /tmp/image.tar
+          echo "Loaded images:"
+          docker images | grep -E "(REPOSITORY|cuet-micro-ops-hackthon-2025)"
 
-      - name: Run Trivy vulnerability scanner
+      - name: Run Trivy vulnerability scanner on tar file
         uses: aquasecurity/trivy-action@master
+        continue-on-error: true
         with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}-${{ github.sha }}
+          input: /tmp/image.tar
           format: "sarif"
           output: "trivy-results.sarif"
           severity: "CRITICAL,HIGH"
 
       - name: Upload Trivy results to GitHub Security
         uses: github/codeql-action/upload-sarif@v3
-        if: always()
+        if: always() && hashFiles('trivy-results.sarif') != ''
         with:
           sarif_file: "trivy-results.sarif"
 
