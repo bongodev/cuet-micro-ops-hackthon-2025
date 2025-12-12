@@ -304,6 +304,19 @@
   color: #6b7280;
 }
 
+/* Disabled/Dev-only links */
+.link-card.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  border-color: #d1d5db;
+}
+
+.link-card.disabled:hover {
+  border-color: #d1d5db;
+  transform: none;
+  box-shadow: none;
+}
+
 /* Sentry Info */
 .sentry-info {
   background: linear-gradient(135deg, #fef3c7, #fde68a);

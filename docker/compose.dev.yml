@@ -78,8 +78,8 @@ services:
       dockerfile: docker/Dockerfile.dev
     container_name: delineate-app
     command: node --experimental-transform-types --watch src/index.ts
-    expose:
-      - "3000"
+    ports:
+      - "3000:3000"
     volumes:
       - ../src:/app/src
     env_file:

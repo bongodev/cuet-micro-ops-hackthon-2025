@@ -906,7 +906,7 @@ app.get("/metrics", async (c) => {
   return c.text(await register.metrics());
 });
 
-// OpenAPI spec endpoint (disabled in production)
+// OpenAPI spec endpoint (disabled in production for security)
 if (env.NODE_ENV !== "production") {
   app.doc("/openapi", {
     openapi: "3.0.0",
@@ -920,6 +920,13 @@ if (env.NODE_ENV !== "production") {
 
   // Scalar API docs
   app.get("/docs", Scalar({ url: "/openapi" }));
+} else {
+  // Production: redirect to API info
+  app.get("/docs", (c) => c.json({ 
+    message: "API documentation is only available in development mode",
+    api_version: "1.0.0",
+    endpoints: ["/health", "/metrics", "/v1/download/check", "/v1/download/initiate", "/v1/download/start", "/v1/download/status/:jobId"]
+  }));
 }
 
 // Graceful shutdown handler

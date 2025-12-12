@@ -244,18 +244,18 @@ function App() {
                 <p>Dashboards (admin/admin123)</p>
               </div>
             </a>
-            <a href="http://localhost:16686" target="_blank" rel="noopener noreferrer" className="link-card">
+            <a href="http://localhost:16686" target="_blank" rel="noopener noreferrer" className="link-card disabled" title="Jaeger is internal only - not exposed in production">
               <span className="link-icon">🔍</span>
               <div>
                 <h3>Jaeger</h3>
-                <p>Distributed Tracing</p>
+                <p>Internal Only (Not Exposed)</p>
               </div>
             </a>
-            <a href="http://localhost/docs" target="_blank" rel="noopener noreferrer" className="link-card">
+            <a href="http://localhost:3000/docs" target="_blank" rel="noopener noreferrer" className="link-card" title="API docs only available in development mode">
               <span className="link-icon">📚</span>
               <div>
                 <h3>API Docs</h3>
-                <p>OpenAPI Specification</p>
+                <p>Dev Mode Only</p>
               </div>
             </a>
           </div>
