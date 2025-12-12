@@ -14,26 +14,26 @@ This document describes the architecture for handling long-running download oper
 
 ```mermaid
 flowchart LR
-    classDef box fill:#f8f8f8;stroke:#666;stroke-width:1px;rx:6;ry:6;
+    classDef box fill:#f8f8f8,stroke:#666,stroke-width:1px
 
-    C[Client (React)]:::box
-    RP[Reverse Proxy\n(Cloudflare / nginx)]:::box
-    API[API Server\n(Hono / Node.js)]:::box
-    Q[Redis + BullMQ\n• Job Queue\n• Status Storage\n• Progress]:::box
-    W[Worker Process\n• Process Files\n• Update Progress\n• Upload to S3]:::box
-    S3[RustFS (S3)\n• Store Files\n• Presigned URLs]:::box
+    C[Client React]:::box
+    RP[Reverse Proxy]:::box
+    API[API Server]:::box
+    Q[Redis + BullMQ]:::box
+    W[Worker Process]:::box
+    S3[RustFS S3]:::box
 
-    C -- "1. POST /v1/download/initiate" --> RP
+    C -->|POST /v1/download/initiate| RP
     RP --> API
 
-    C -- "2. Poll every 2s: GET /v1/download/status/:jobId" --> RP
+    C -->|Poll: GET /v1/download/status/:jobId| RP
     RP --> API
 
-    API -- "Enqueue job" --> Q
-    Q -- "Workers pull jobs" --> W
-    W -- "Upload output" --> S3
+    API -->|Enqueue job| Q
+    Q -->|Workers pull jobs| W
+    W -->|Upload output| S3
 
-    C -- "Direct download via presigned URL" --> S3
+    C -->|Direct download| S3
 ```
 
 ---
@@ -90,7 +90,7 @@ stateDiagram-v2
 
 ```mermaid
 flowchart TD
-    classDef stage fill:#eef;stroke:#333;stroke-width:1px;rx:6;ry:6;
+    classDef stage fill:#eef,stroke:#333,stroke-width:1px
 
     S1[5% - Initializing]:::stage
     S2[10-60% - Processing data]:::stage
@@ -108,11 +108,11 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    classDef box fill:#f8f8f8;stroke:#666;stroke-width:1px;rx:6;ry:6;
+    classDef box fill:#f8f8f8,stroke:#666,stroke-width:1px
 
     start([Start Job]):::box
-    netErr[[Network Error\nETIMEDOUT / ECONNRESET]]:::box
-    fatalErr[[Fatal Error\nInvalid file data]]:::box
+    netErr[[Network Error]]:::box
+    fatalErr[[Fatal Error]]:::box
     retry((Retry Attempt)):::box
     fail([Job Failed]):::box
     success([Job Completed]):::box
@@ -154,14 +154,14 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    classDef box fill:#f8f8f8;stroke:#666;stroke-width:1px;rx:6;ry:6;
+    classDef box fill:#f8f8f8,stroke:#666,stroke-width:1px
 
     A1[API Server Instance 1]:::box
     A2[API Server Instance 2]:::box
     A3[API Server Instance 3]:::box
 
-    W1[Worker Instance 1\nConcurrency: 5]:::box
-    W2[Worker Instance 2\nConcurrency: 5]:::box
+    W1[Worker Instance 1]:::box
+    W2[Worker Instance 2]:::box
 
     Q[(Redis + BullMQ)]:::box
 
