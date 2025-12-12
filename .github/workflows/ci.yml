@@ -270,165 +270,162 @@ jobs:
           sarif_file: "trivy-results.sarif"
 
   # Job 5: Push Docker Image (on main branch only)
-  # push:
-  #   name: Push Docker Image
-  #   runs-on: ubuntu-24.04
-  #   needs: [build, test]
-  #   if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+  push:
+    name: Push Docker Image
+    runs-on: ubuntu-24.04
+    needs: [build, test]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
 
-  #   steps:
-  #     - name: Checkout code
-  #       uses: actions/checkout@v4
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-  #     - name: Set up Docker Buildx
-  #       uses: docker/setup-buildx-action@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-  #     - name: Log in to GitHub Container Registry
-  #       uses: docker/login-action@v3
-  #       with:
-  #         registry: ${{ env.REGISTRY }}
-  #         username: ${{ github.actor }}
-  #         password: ${{ secrets.TOKEN }}
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.TOKEN }}
 
-  #     - name: Extract metadata
-  #       id: meta
-  #       uses: docker/metadata-action@v5
-  #       with:
-  #         images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-  #         tags: |
-  #           type=sha,prefix={{branch}}-
-  #           type=raw,value=latest
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix={{branch}}-
+            type=raw,value=latest
 
-  #     - name: Build and push Docker image
-  #       uses: docker/build-push-action@v6
-  #       with:
-  #         context: .
-  #         file: ./docker/Dockerfile.prod
-  #         push: true
-  #         tags: ${{ steps.meta.outputs.tags }}
-  #         labels: ${{ steps.meta.outputs.labels }}
-  #         cache-from: type=gha
-  #         cache-to: type=gha,mode=max
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.prod
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-  # # Job 6: Deploy to Production VM
-  # deploy:
-  #   name: Deploy to Production
-  #   runs-on: ubuntu-24.04
-  #   needs: [push]
-  #   if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-  #   environment:
-  #     name: production
-  #     url: http://36.255.71.22:3000
+  # Job 6: Deploy to Production VM
+  deploy:
+    name: Deploy to Production
+    runs-on: ubuntu-24.04
+    needs: [push]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    environment:
+      name: production
+      url: http://36.255.71.22
 
-  #   steps:
-  #     - name: Checkout code
-  #       uses: actions/checkout@v4
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-  #     - name: Setup SSH key
-  #       run: |
-  #         mkdir -p ~/.ssh
-  #         echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
-  #         chmod 600 ~/.ssh/deploy_key
-  #         ssh-keyscan -H 36.255.71.22 >> ~/.ssh/known_hosts
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H 36.255.71.22 >> ~/.ssh/known_hosts
 
-  #     - name: Test SSH connection
-  #       run: |
-  #         ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no ubuntu@36.255.71.22 "echo 'SSH connection successful'"
+      - name: Test SSH connection
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no ubuntu@36.255.71.22 "echo 'SSH connection successful'"
 
-  #     - name: Create deployment directory
-  #       run: |
-  #         ssh -i ~/.ssh/deploy_key ubuntu@36.255.71.22 "mkdir -p ~/delineate-app/config"
+      - name: Create deployment directory
+        run: |
+          ssh -i ~/.ssh/deploy_key ubuntu@36.255.71.22 "mkdir -p ~/delineate-app/config"
 
-  #     - name: Copy docker-compose files
-  #       run: |
-  #         scp -i ~/.ssh/deploy_key docker/compose.prod.yml ubuntu@36.255.71.22:~/delineate-app/
+      - name: Copy docker-compose files
+        run: |
+          scp -i ~/.ssh/deploy_key docker/compose.prod.yml ubuntu@36.255.71.22:~/delineate-app/
 
-  #     - name: Copy config files (if exist)
-  #       run: |
-  #         scp -r -i ~/.ssh/deploy_key config/* ubuntu@36.255.71.22:~/delineate-app/config/ 2>/dev/null || echo "No config files to copy"
+      - name: Copy config files (if exist)
+        run: |
+          scp -r -i ~/.ssh/deploy_key config/* ubuntu@36.255.71.22:~/delineate-app/config/ 2>/dev/null || echo "No config files to copy"
 
-  #     - name: Set environment variables
-  #       run: |
-  #         ssh -i ~/.ssh/deploy_key ubuntu@36.255.71.22 << 'EOF'
-  #           cd ~/delineate-app
-  #           cat > .env << 'ENVFILE'
-  #         NODE_ENV=${{ secrets.NODE_ENV || 'production' }}
-  #         PORT=${{ secrets.PORT || '3000' }}
-  #         S3_REGION=us-east-1
-  #         S3_ENDPOINT=http://rustfs:9000
-  #         S3_ACCESS_KEY_ID=${{ secrets.S3_ACCESS_KEY_ID }}
-  #         S3_SECRET_ACCESS_KEY=${{ secrets.S3_SECRET_ACCESS_KEY }}
-  #         S3_BUCKET_NAME=${{ secrets.S3_BUCKET_NAME || 'downloads' }}
-  #         S3_FORCE_PATH_STYLE=true
-  #         REDIS_URL=${{ secrets.REDIS_URL || 'redis://redis:6379' }}
-  #         SENTRY_DSN=${{ secrets.SENTRY_DSN }}
-  #         OTEL_EXPORTER_OTLP_ENDPOINT=${{ secrets.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://delineate-jaeger:4318' }}
-  #         METRICS_ENABLED=${{ secrets.METRICS_ENABLED || 'true' }}
-  #         METRICS_PORT=${{ secrets.METRICS_PORT || '9091' }}
-  #         REQUEST_TIMEOUT_MS=${{ secrets.REQUEST_TIMEOUT_MS || '30000' }}
-  #         RATE_LIMIT_WINDOW_MS=${{ secrets.RATE_LIMIT_WINDOW_MS || '60000' }}
-  #         RATE_LIMIT_MAX_REQUESTS=${{ secrets.RATE_LIMIT_MAX_REQUESTS || '100' }}
-  #         CORS_ORIGINS=${{ secrets.CORS_ORIGINS || '*' }}
-  #         DOWNLOAD_DELAY_ENABLED=${{ secrets.DOWNLOAD_DELAY_ENABLED || 'true' }}
-  #         DOWNLOAD_DELAY_MIN_MS=${{ secrets.DOWNLOAD_DELAY_MIN_MS || '10000' }}
-  #         DOWNLOAD_DELAY_MAX_MS=${{ secrets.DOWNLOAD_DELAY_MAX_MS || '200000' }}
-  #         VITE_API_URL=${{ secrets.VITE_API_URL || 'http://36.255.71.22' }}
-  #         VITE_SENTRY_DSN=${{ secrets.VITE_SENTRY_DSN || secrets.SENTRY_DSN }}
-  #         ENVFILE
-  #         EOF
+      - name: Set environment variables
+        run: |
+          ssh -i ~/.ssh/deploy_key ubuntu@36.255.71.22 << 'EOF'
+            cd ~/delineate-app
+            cat > .env << 'ENVFILE'
+          NODE_ENV=${{ secrets.NODE_ENV || 'production' }}
+          PORT=${{ secrets.PORT || '3000' }}
+          S3_REGION=us-east-1
+          S3_ENDPOINT=http://rustfs:9000
+          S3_ACCESS_KEY_ID=${{ secrets.S3_ACCESS_KEY_ID }}
+          S3_SECRET_ACCESS_KEY=${{ secrets.S3_SECRET_ACCESS_KEY }}
+          S3_BUCKET_NAME=${{ secrets.S3_BUCKET_NAME || 'downloads' }}
+          S3_FORCE_PATH_STYLE=true
+          REDIS_URL=${{ secrets.REDIS_URL || 'redis://redis:6379' }}
+          SENTRY_DSN=${{ secrets.SENTRY_DSN }}
+          OTEL_EXPORTER_OTLP_ENDPOINT=${{ secrets.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://delineate-jaeger:4318' }}
+          METRICS_ENABLED=${{ secrets.METRICS_ENABLED || 'true' }}
+          METRICS_PORT=${{ secrets.METRICS_PORT || '9091' }}
+          REQUEST_TIMEOUT_MS=${{ secrets.REQUEST_TIMEOUT_MS || '30000' }}
+          RATE_LIMIT_WINDOW_MS=${{ secrets.RATE_LIMIT_WINDOW_MS || '60000' }}
+          RATE_LIMIT_MAX_REQUESTS=${{ secrets.RATE_LIMIT_MAX_REQUESTS || '100' }}
+          CORS_ORIGINS=${{ secrets.CORS_ORIGINS || '*' }}
+          DOWNLOAD_DELAY_ENABLED=${{ secrets.DOWNLOAD_DELAY_ENABLED || 'true' }}
+          DOWNLOAD_DELAY_MIN_MS=${{ secrets.DOWNLOAD_DELAY_MIN_MS || '10000' }}
+          DOWNLOAD_DELAY_MAX_MS=${{ secrets.DOWNLOAD_DELAY_MAX_MS || '200000' }}
+          VITE_API_URL=${{ secrets.VITE_API_URL || 'http://36.255.71.22/api' }}
+          VITE_SENTRY_DSN=${{ secrets.VITE_SENTRY_DSN || secrets.SENTRY_DSN }}
+          ENVFILE
+          EOF
 
-  #     - name: Deploy with Docker Compose
-  #       run: |
-  #         ssh -i ~/.ssh/deploy_key ubuntu@36.255.71.22 << 'EOF'
-  #           cd ~/delineate-app
+      - name: Deploy with Docker Compose
+        run: |
+          ssh -i ~/.ssh/deploy_key ubuntu@36.255.71.22 << 'EOF'
+            cd ~/delineate-app
 
-  #           # Pull latest images
-  #           docker compose -f compose.prod.yml pull
+            # Pull latest images
+            docker compose -f compose.prod.yml pull
 
-  #           # Stop old containers gracefully
-  #           docker compose -f compose.prod.yml down
+            # Stop old containers gracefully
+            docker compose -f compose.prod.yml down
 
-  #           # Start new containers
-  #           docker compose -f compose.prod.yml up -d
+            # Start new containers
+            docker compose -f compose.prod.yml up -d
 
-  #           # Wait for services to start
-  #           echo "Waiting for services to start..."
-  #           sleep 15
+            # Wait for services to start
+            echo "Waiting for services to start..."
+            sleep 20
 
-  #           # Check health
-  #           curl -f http://localhost:3000/health || echo "Health check warning - service may still be starting"
+            # Check health through nginx (port 80)
+            curl -f http://localhost/health || echo "Health check warning - service may still be starting"
 
-  #           # Show running containers
-  #           docker compose -f compose.prod.yml ps
-  #         EOF
+            # Show running containers
+            docker compose -f compose.prod.yml ps
+          EOF
 
-  #     - name: Verify deployment
-  #       run: |
-  #         sleep 10
-  #         curl -f http://36.255.71.22:3000/health || exit 1
-  #         echo "✅ Deployment verified successfully"
+      - name: Verify deployment
+        run: |
+          sleep 10
+          echo "Checking health through nginx (port 80)..."
+          curl -f http://36.255.71.22/health || exit 1
+          echo "✅ Deployment verified successfully"
 
-  #     - name: Cleanup SSH key
-  #       if: always()
-  #       run: rm -f ~/.ssh/deploy_key
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
 
-  # # Job 7: Notification
-  # notify:
-  #   name: Notify Status
-  #   runs-on: ubuntu-24.04
-  #   needs: [deploy]
-  #   if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+  # Job 7: Notification
+  notify:
+    name: Notify Status
+    runs-on: ubuntu-24.04
+    needs: [deploy]
+    if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
 
-  #   steps:
-  #     - name: Send notification
-  #       run: |
-  #         if [ "${{ needs.deploy.result }}" == "success" ]; then
-  #           echo "✅ Deployment to production successful!"
-  #           echo "🌐 Application: http://36.255.71.22:3000"
-  #           echo "📊 Health: http://36.255.71.22:3000/health"
-  #           echo "📈 Metrics: http://36.255.71.22:9090 (Prometheus)"
-  #           echo "📊 Dashboard: http://36.255.71.22:3001 (Grafana)"
-  #         else
-  #           echo "❌ Deployment failed!"
-  #           exit 1
-  #         fi
+    steps:
+      - name: Send notification
+        run: |
+          if [ "${{ needs.deploy.result }}" == "success" ]; then
+            echo "✅ Deployment to production successful!"
+          else
+            echo "❌ Deployment failed!"
+            exit 1
+          fi
