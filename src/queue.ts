@@ -5,8 +5,9 @@
  * It provides job queue functionality for asynchronous download processing.
  */
 
-import { Queue, Worker, Job } from "bullmq";
-import IORedis from "ioredis";
+import type { Worker, Job } from "bullmq";
+import { Queue } from "bullmq";
+import { default as Redis } from "ioredis";
 
 // Job data interface
 export interface DownloadJobData {
@@ -34,8 +35,8 @@ export interface DownloadJobProgress {
 }
 
 // Redis connection factory
-export const createRedisConnection = (url: string): IORedis => {
-  return new IORedis(url, {
+export const createRedisConnection = (url: string): Redis => {
+  return new Redis(url, {
     maxRetriesPerRequest: null,
     enableReadyCheck: false,
   });
@@ -43,14 +44,17 @@ export const createRedisConnection = (url: string): IORedis => {
 
 // Create download queue
 export const createDownloadQueue = (redisUrl: string): Queue<DownloadJobData> => {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
   const connection = createRedisConnection(redisUrl);
   
+   
   return new Queue<DownloadJobData>("downloads", {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     connection,
     defaultJobOptions: {
       attempts: 3, // Retry up to 3 times
       backoff: {
-        type: "exponential",
+        type: "exponential" as const,
         delay: 2000, // Start with 2 second delay
       },
       removeOnComplete: {

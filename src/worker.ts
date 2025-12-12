@@ -7,14 +7,16 @@
 
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { Worker, type Job } from "bullmq";
+import { Worker  } from "bullmq";
+import type {Job} from "bullmq";
 import { z } from "zod";
 import {
-  createRedisConnection,
-  type DownloadJobData,
-  type DownloadJobProgress,
-  type DownloadJobResult,
+  createRedisConnection
+  
+  
+  
 } from "./queue.ts";
+import type {DownloadJobData, DownloadJobProgress, DownloadJobResult} from "./queue.ts";
 
 // Helper for optional URL that treats empty string as undefined
 const optionalUrl = z
@@ -78,7 +80,7 @@ const sleep = (ms: number): Promise<void> =>
 
 // Generate mock file content
 const generateMockFileContent = (fileId: number): Buffer => {
-  const content = `Mock download file for ID: ${fileId}\nGenerated at: ${new Date().toISOString()}\n`;
+  const content = `Mock download file for ID: ${String(fileId)}\nGenerated at: ${new Date().toISOString()}\n`;
   const size = Math.floor(Math.random() * 10000) + 1000; // Random size between 1KB and 11KB
   return Buffer.concat([
     Buffer.from(content),
@@ -93,7 +95,7 @@ const processDownloadJob = async (
   const { jobId, fileId } = job.data;
   const startTime = Date.now();
 
-  console.log(`[Worker] Starting job ${jobId} for file_id=${fileId}`);
+  console.log(`[Worker] Starting job ${jobId} for file_id=${String(fileId)}`);
 
   try {
     // Stage 1: Initialization (5%)
@@ -173,7 +175,7 @@ const processDownloadJob = async (
 
     const processingTimeMs = Date.now() - startTime;
     console.log(
-      `[Worker] Job ${jobId} completed: file_id=${fileId}, time=${processingTimeMs}ms, size=${fileContent.length} bytes`
+      `[Worker] Job ${jobId} completed: file_id=${String(fileId)}, time=${String(processingTimeMs)}ms, size=${String(fileContent.length)} bytes`
     );
 
     return {
@@ -185,27 +187,31 @@ const processDownloadJob = async (
       downloadUrl,
       processingTimeMs,
     };
-  } catch (error) {
+  } catch (error: unknown) {
     const processingTimeMs = Date.now() - startTime;
-    console.error(`[Worker] Job ${jobId} failed:`, error);
+    const errorMessage = error instanceof Error ? error.message : "Unknown error";
+    console.error(`[Worker] Job ${jobId} failed:`, errorMessage);
 
     return {
       jobId,
       fileId,
       status: "failed",
-      error: error instanceof Error ? error.message : "Unknown error",
+      error: errorMessage,
       processingTimeMs,
     };
   }
 };
 
 // Create and start worker
+// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 const connection = createRedisConnection(env.REDIS_URL);
 
+ 
 const worker = new Worker<DownloadJobData, DownloadJobResult>(
   "downloads",
   processDownloadJob,
   {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     connection,
     concurrency: 5, // Process up to 5 jobs concurrently
     limiter: {
@@ -217,11 +223,11 @@ const worker = new Worker<DownloadJobData, DownloadJobResult>(
 
 // Worker event handlers
 worker.on("completed", (job) => {
-  console.log(`[Worker] Job ${job.id} completed successfully`);
+  console.log(`[Worker] Job ${String(job.id)} completed successfully`);
 });
 
 worker.on("failed", (job, err) => {
-  console.error(`[Worker] Job ${job?.id} failed:`, err.message);
+  console.error(`[Worker] Job ${String(job?.id)} failed:`, err.message);
 });
 
 worker.on("error", (err) => {
@@ -231,15 +237,30 @@ worker.on("error", (err) => {
 // Graceful shutdown
 const gracefulShutdown = async (signal: string) => {
   console.log(`\n${signal} received. Shutting down worker gracefully...`);
-  await worker.close();
-  await connection.quit();
-  s3Client.destroy();
-  console.log("Worker shutdown complete");
-  process.exit(0);
+  try {
+    await worker.close();
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
+    await connection.quit();
+    s3Client.destroy();
+    console.log("Worker shutdown complete");
+  } catch (error: unknown) {
+    console.error("Error during shutdown:", error);
+    throw error;
+  }
 };
 
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
-process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => {
+  gracefulShutdown("SIGTERM").catch((error: unknown) => {
+    console.error("Fatal error during SIGTERM shutdown:", error);
+    process.exitCode = 1;
+  });
+});
+process.on("SIGINT", () => {
+  gracefulShutdown("SIGINT").catch((error: unknown) => {
+    console.error("Fatal error during SIGINT shutdown:", error);
+    process.exitCode = 1;
+  });
+});
 
 console.log(`[Worker] Started in ${env.NODE_ENV} mode`);
 console.log(`[Worker] Connected to Redis: ${env.REDIS_URL}`);

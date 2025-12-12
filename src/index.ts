@@ -1,5 +1,4 @@
-import { GetObjectCommand, HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { serve } from "@hono/node-server";
 import type { ServerType } from "@hono/node-server";
 import { httpInstrumentationMiddleware } from "@hono/otel";
@@ -15,9 +14,10 @@ import { secureHeaders } from "hono/secure-headers";
 import { timeout } from "hono/timeout";
 import { rateLimiter } from "hono-rate-limiter";
 // Challenge 2: Queue management
-import { createDownloadQueue, getJobStatus, type DownloadJobData } from "./queue.ts";
-// Challenge 4: Prometheus metrics
 import promClient from "prom-client";
+import { createDownloadQueue, getJobStatus  } from "./queue.ts";
+import type {DownloadJobData} from "./queue.ts";
+// Challenge 4: Prometheus metrics
 
 // Helper for optional URL that treats empty string as undefined
 const optionalUrl = z
@@ -93,13 +93,6 @@ const httpRequestDuration = new promClient.Histogram({
 const downloadJobsTotal = new promClient.Counter({
   name: "download_jobs_total",
   help: "Total number of download jobs initiated",
-  labelNames: ["status"],
-  registers: [register],
-});
-
-const downloadJobDuration = new promClient.Histogram({
-  name: "download_job_duration_seconds",
-  help: "Duration of download jobs in seconds",
   labelNames: ["status"],
   registers: [register],
 });
@@ -612,7 +605,7 @@ app.openapi(downloadInitiateRoute, async (c) => {
   // Increment metrics
   downloadJobsTotal.inc({ status: "queued" });
   
-  console.log(`[API] Job ${jobId} queued for file_id=${fileId}`);
+  console.log(`[API] Job ${jobId} queued for file_id=${String(fileId)}`);
   
   return c.json(
     {
@@ -882,7 +875,7 @@ app.openapi(downloadGetRoute, async (c) => {
     return c.json(
       {
         error: "Download Failed",
-        message: status.error || "Download job failed",
+        message: status.error ?? "Download job failed",
         requestId: c.get("requestId"),
       },
       404
@@ -986,8 +979,10 @@ const server = serve(
     }
     
     // Update queue metrics every 10 seconds
-    setInterval(updateQueueMetrics, 10000);
-    updateQueueMetrics(); // Initial update
+    setInterval(() => {
+      updateQueueMetrics().catch(console.error);
+    }, 10000);
+    updateQueueMetrics().catch(console.error); // Initial update
   },
 );
 
