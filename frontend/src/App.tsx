@@ -209,16 +209,14 @@ function App() {
                       <div className="job-error">❌ {job.error}</div>
                     )}
 
-                    {job.state === 'completed' && job.downloadUrl && (
+                    {job.state === 'completed' && (
                       <div className="job-actions">
-                        <a 
-                          href={job.downloadUrl} 
-                          download 
-                          className="download-btn"
-                        >
-                          ⬇️ Download File
-                        </a>
-                        {job.size && <span>Size: {(job.size / 1024).toFixed(2)} KB</span>}
+                        <div className="download-info">
+                          ✅ Download completed successfully!
+                          {job.size && <span> Size: {(job.size / 1024).toFixed(2)} KB</span>}
+                        </div>
+                        {/* Download button disabled - presigned URLs use internal Docker hostname */}
+                        {/* To enable: Configure S3_PUBLIC_ENDPOINT for external access */}
                       </div>
                     )}
                   </div>
@@ -253,7 +251,7 @@ function App() {
                 <p>Distributed Tracing</p>
               </div>
             </a>
-            <a href="http://localhost:3000/docs" target="_blank" rel="noopener noreferrer" className="link-card">
+            <a href="http://localhost/docs" target="_blank" rel="noopener noreferrer" className="link-card">
               <span className="link-icon">📚</span>
               <div>
                 <h3>API Docs</h3>
@@ -266,9 +264,9 @@ function App() {
         {/* Sentry Info */}
         <section className="card sentry-info">
           <h2>🐛 Sentry Integration</h2>
-          <p>Errors are automatically captured and reported to Sentry.</p>
-          <p>Trace ID: {Sentry.getCurrentHub().getScope()?.getTransaction()?.traceId || 'N/A'}</p>
-          <small>Click "Test Sentry Error" above to see error reporting in action.</small>
+          <p>✅ Errors are automatically captured and reported to Sentry.</p>
+          <p>🔍 Session Replay and Performance Monitoring Active</p>
+          <small>Click "Test Sentry Error" above to trigger a test error and see it in your Sentry dashboard.</small>
         </section>
       </div>
 

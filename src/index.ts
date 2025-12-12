@@ -104,6 +104,13 @@ const downloadJobDuration = new promClient.Histogram({
   registers: [register],
 });
 
+const redisQueueLength = new promClient.Gauge({
+  name: "redis_queue_length",
+  help: "Number of jobs in the Redis queue",
+  labelNames: ["state"],
+  registers: [register],
+});
+
 // Initialize OpenTelemetry SDK
 const otelSDK = new NodeSDK({
   resource: resourceFromAttributes({
@@ -156,6 +163,28 @@ app.use(
       "anonymous",
   }),
 );
+
+// Prometheus metrics middleware - record HTTP request duration
+app.use(async (c, next) => {
+  const start = Date.now();
+  const path = c.req.path;
+  const method = c.req.method;
+  
+  await next();
+  
+  const duration = (Date.now() - start) / 1000; // Convert to seconds
+  const status = c.res.status;
+  
+  // Record histogram for request duration
+  httpRequestDuration.observe(
+    {
+      method,
+      route: path,
+      status_code: status.toString(),
+    },
+    duration
+  );
+});
 
 // OpenTelemetry middleware
 app.use(
@@ -919,6 +948,23 @@ const gracefulShutdown = (server: ServerType) => (signal: string) => {
   });
 };
 
+// Periodically update queue metrics
+const updateQueueMetrics = async () => {
+  try {
+    const waiting = await downloadQueue.getWaitingCount();
+    const active = await downloadQueue.getActiveCount();
+    const completed = await downloadQueue.getCompletedCount();
+    const failed = await downloadQueue.getFailedCount();
+    
+    redisQueueLength.set({ state: "waiting" }, waiting);
+    redisQueueLength.set({ state: "active" }, active);
+    redisQueueLength.set({ state: "completed" }, completed);
+    redisQueueLength.set({ state: "failed" }, failed);
+  } catch (error) {
+    console.error("Error updating queue metrics:", error);
+  }
+};
+
 // Start server
 const server = serve(
   {
@@ -931,6 +977,10 @@ const server = serve(
     if (env.NODE_ENV !== "production") {
       console.log(`API docs: http://localhost:${String(info.port)}/docs`);
     }
+    
+    // Update queue metrics every 10 seconds
+    setInterval(updateQueueMetrics, 10000);
+    updateQueueMetrics(); // Initial update
   },
 );
 

@@ -27,6 +27,8 @@
     "@opentelemetry/sdk-node": "^0.208.0",
     "@opentelemetry/semantic-conventions": "^1.38.0",
     "@scalar/hono-api-reference": "^0.9.28",
+    "@sentry/node": "^8.46.0",
+    "@sentry/profiling-node": "^8.46.0",
     "bullmq": "^5.28.3",
     "hono": "^4.10.8",
     "hono-rate-limiter": "^0.4.2",

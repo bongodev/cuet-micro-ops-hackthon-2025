@@ -3,26 +3,11 @@ apiVersion: 1
 datasources:
   - name: Prometheus
     type: prometheus
-    uid: prometheus-delineate
+    uid: PBFA97CFB590B2094
     access: proxy
-    url: http://delineate-prometheus:9090
+    url: http://prometheus:9090
     isDefault: true
-    editable: false
+    editable: true
     jsonData:
       timeInterval: '15s'
       httpMethod: POST
-    version: 1
-
-  - name: Redis
-    type: redis-datasource
-    uid: redis-delineate
-    access: proxy
-    url: redis://delineate-redis:6379
-    editable: false
-    jsonData:
-      client: standalone
-      poolSize: 5
-      timeout: 10
-      pingInterval: 0
-      pipelineWindow: 0
-    version: 1

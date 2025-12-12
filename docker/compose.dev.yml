@@ -142,11 +142,22 @@ services:
     ports:
       - "9090:9090"
     volumes:
-      - ../config/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ../config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../data/prometheus:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--web.enable-lifecycle'
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
     depends_on:
       - delineate-app
 
@@ -159,13 +170,25 @@ services:
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin123
-      - GF_INSTALL_PLUGINS=redis-datasource
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=http://localhost:3001
+      - GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=redis-datasource
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/provisioning/dashboards/delineate-dashboard.json
     volumes:
       - ../config/grafana/provisioning:/etc/grafana/provisioning
       - ../data/grafana:/var/lib/grafana
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
     depends_on:
-      - prometheus
-      - redis
+      prometheus:
+        condition: service_started
+      redis:
+        condition: service_healthy
 
   # Frontend app (Challenge 4)
   delineate-frontend:
@@ -177,8 +200,10 @@ services:
       - "5173"
     volumes:
       - ../frontend/src:/app/src
+    env_file:
+      - ../.env
     environment:
       - VITE_API_URL=http://localhost:3000
-      - VITE_SENTRY_DSN=${SENTRY_DSN}
+      - VITE_SENTRY_DSN=${VITE_SENTRY_DSN}
     depends_on:
       - delineate-app
