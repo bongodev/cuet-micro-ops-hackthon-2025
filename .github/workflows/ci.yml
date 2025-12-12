@@ -1,20 +1,31 @@
-name: CI
+name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, develop]
   pull_request:
     branches: [main, master]
 
+env:
+  NODE_VERSION: '24'
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
 jobs:
+  # Job 1: Lint & Format Check
   lint:
-    name: Lint
+    name: Lint & Format
     runs-on: ubuntu-24.04
-    container:
-      image: node:24-slim
+    
     steps:
-      - name: Checkout
+      - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
@@ -22,54 +33,339 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
-      - name: Check formatting
+      - name: Check code formatting
         run: npm run format:check
 
-  test:
-    name: E2E Tests
-    runs-on: ubuntu-24.04
-    needs: lint
-    container:
-      image: node:24-slim
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run E2E tests
-        run: npm run test:e2e
-        env:
-          NODE_ENV: development
-          PORT: 3000
-          S3_REGION: us-east-1
-          S3_BUCKET_NAME: ""
-          S3_FORCE_PATH_STYLE: "true"
-          SENTRY_DSN: ""
-          OTEL_EXPORTER_OTLP_ENDPOINT: ""
-          REQUEST_TIMEOUT_MS: "30000"
-          RATE_LIMIT_WINDOW_MS: "60000"
-          RATE_LIMIT_MAX_REQUESTS: "100"
-          CORS_ORIGINS: "*"
-
+  # Job 2: Build Docker Image
   build:
     name: Build Docker Image
     runs-on: ubuntu-24.04
-    needs: test
+    needs: lint
+    
     steps:
-      - name: Checkout
+      - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,prefix={{branch}}-
+            type=raw,value=latest,enable={{is_default_branch}}
+
       - name: Build Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: docker/Dockerfile.prod
+          file: ./docker/Dockerfile.prod
           push: false
-          tags: delineate-hackathon-challenge:${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          outputs: type=docker,dest=/tmp/image.tar
+
+      - name: Upload Docker image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image
+          path: /tmp/image.tar
+          retention-days: 1
+
+  # Job 3: End-to-End Tests
+  test:
+    name: E2E Tests
+    runs-on: ubuntu-24.04
+    needs: lint
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create .env file for testing
+        run: |
+          cat > .env << EOF
+          NODE_ENV=test
+          PORT=3000
+          S3_REGION=us-east-1
+          S3_ENDPOINT=http://rustfs:9000
+          S3_ACCESS_KEY_ID=admin
+          S3_SECRET_ACCESS_KEY=admin123
+          S3_BUCKET_NAME=downloads
+          S3_FORCE_PATH_STYLE=true
+          REDIS_URL=redis://redis:6379
+          DOWNLOAD_DELAY_ENABLED=true
+          DOWNLOAD_DELAY_MIN_MS=1000
+          DOWNLOAD_DELAY_MAX_MS=3000
+          EOF
+
+      - name: Start services with Docker Compose
+        run: |
+          docker compose -f docker/compose.dev.yml up -d rustfs redis
+          sleep 10
+
+      - name: Wait for services to be healthy
+        run: |
+          echo "Waiting for services..."
+          for i in {1..30}; do
+            if docker compose -f docker/compose.dev.yml ps rustfs | grep -q "healthy" && \
+               docker compose -f docker/compose.dev.yml ps redis | grep -q "healthy"; then
+              echo "Services are healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Services failed to become healthy"
+          docker compose -f docker/compose.dev.yml ps
+          exit 1
+
+      - name: Create S3 bucket
+        run: |
+          docker run --rm --network delineate_default \
+            -e AWS_ACCESS_KEY_ID=admin \
+            -e AWS_SECRET_ACCESS_KEY=admin123 \
+            -e AWS_DEFAULT_REGION=us-east-1 \
+            amazon/aws-cli \
+            --endpoint-url=http://rustfs:9000 \
+            s3 mb s3://downloads 2>/dev/null || echo "Bucket already exists"
+
+      - name: Run E2E tests
+        run: npm run test:e2e
+        env:
+          S3_ENDPOINT: http://localhost:9000
+          REDIS_URL: redis://localhost:6379
+
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: |
+            *.log
+          retention-days: 7
+
+      - name: Cleanup
+        if: always()
+        run: docker compose -f docker/compose.dev.yml down -v
+
+  # Job 4: Security Scanning
+  security:
+    name: Security Scan
+    runs-on: ubuntu-24.04
+    needs: build
+    if: github.event_name != 'pull_request'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download Docker image
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image
+          path: /tmp
+
+      - name: Load Docker image
+        run: docker load --input /tmp/image.tar
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}-${{ github.sha }}
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  # Job 5: Push Docker Image (on main branch only)
+  push:
+    name: Push Docker Image
+    runs-on: ubuntu-24.04
+    needs: [build, test]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix={{branch}}-
+            type=raw,value=latest
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/Dockerfile.prod
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # Job 6: Deploy to Production VM
+  deploy:
+    name: Deploy to Production
+    runs-on: ubuntu-24.04
+    needs: [push]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    environment:
+      name: production
+      url: http://36.255.71.22:3000
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H 36.255.71.22 >> ~/.ssh/known_hosts
+
+      - name: Test SSH connection
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no ubuntu@36.255.71.22 "echo 'SSH connection successful'"
+
+      - name: Create deployment directory
+        run: |
+          ssh -i ~/.ssh/deploy_key ubuntu@36.255.71.22 "mkdir -p ~/delineate-app/config"
+
+      - name: Copy docker-compose files
+        run: |
+          scp -i ~/.ssh/deploy_key docker/compose.prod.yml ubuntu@36.255.71.22:~/delineate-app/
+
+      - name: Copy config files (if exist)
+        run: |
+          scp -r -i ~/.ssh/deploy_key config/* ubuntu@36.255.71.22:~/delineate-app/config/ 2>/dev/null || echo "No config files to copy"
+
+      - name: Set environment variables
+        run: |
+          ssh -i ~/.ssh/deploy_key ubuntu@36.255.71.22 << 'EOF'
+            cd ~/delineate-app
+            cat > .env << 'ENVFILE'
+          NODE_ENV=${{ secrets.NODE_ENV || 'production' }}
+          PORT=${{ secrets.PORT || '3000' }}
+          S3_REGION=us-east-1
+          S3_ENDPOINT=http://rustfs:9000
+          S3_ACCESS_KEY_ID=${{ secrets.S3_ACCESS_KEY_ID }}
+          S3_SECRET_ACCESS_KEY=${{ secrets.S3_SECRET_ACCESS_KEY }}
+          S3_BUCKET_NAME=${{ secrets.S3_BUCKET_NAME || 'downloads' }}
+          S3_FORCE_PATH_STYLE=true
+          REDIS_URL=${{ secrets.REDIS_URL || 'redis://redis:6379' }}
+          SENTRY_DSN=${{ secrets.SENTRY_DSN }}
+          OTEL_EXPORTER_OTLP_ENDPOINT=${{ secrets.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://delineate-jaeger:4318' }}
+          METRICS_ENABLED=${{ secrets.METRICS_ENABLED || 'true' }}
+          METRICS_PORT=${{ secrets.METRICS_PORT || '9091' }}
+          REQUEST_TIMEOUT_MS=${{ secrets.REQUEST_TIMEOUT_MS || '30000' }}
+          RATE_LIMIT_WINDOW_MS=${{ secrets.RATE_LIMIT_WINDOW_MS || '60000' }}
+          RATE_LIMIT_MAX_REQUESTS=${{ secrets.RATE_LIMIT_MAX_REQUESTS || '100' }}
+          CORS_ORIGINS=${{ secrets.CORS_ORIGINS || '*' }}
+          DOWNLOAD_DELAY_ENABLED=${{ secrets.DOWNLOAD_DELAY_ENABLED || 'true' }}
+          DOWNLOAD_DELAY_MIN_MS=${{ secrets.DOWNLOAD_DELAY_MIN_MS || '10000' }}
+          DOWNLOAD_DELAY_MAX_MS=${{ secrets.DOWNLOAD_DELAY_MAX_MS || '200000' }}
+          VITE_API_URL=${{ secrets.VITE_API_URL || 'http://36.255.71.22' }}
+          VITE_SENTRY_DSN=${{ secrets.VITE_SENTRY_DSN || secrets.SENTRY_DSN }}
+          ENVFILE
+          EOF
+
+      - name: Deploy with Docker Compose
+        run: |
+          ssh -i ~/.ssh/deploy_key ubuntu@36.255.71.22 << 'EOF'
+            cd ~/delineate-app
+            
+            # Pull latest images
+            docker compose -f compose.prod.yml pull
+            
+            # Stop old containers gracefully
+            docker compose -f compose.prod.yml down
+            
+            # Start new containers
+            docker compose -f compose.prod.yml up -d
+            
+            # Wait for services to start
+            echo "Waiting for services to start..."
+            sleep 15
+            
+            # Check health
+            curl -f http://localhost:3000/health || echo "Health check warning - service may still be starting"
+            
+            # Show running containers
+            docker compose -f compose.prod.yml ps
+          EOF
+
+      - name: Verify deployment
+        run: |
+          sleep 10
+          curl -f http://36.255.71.22:3000/health || exit 1
+          echo "✅ Deployment verified successfully"
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
+
+  # Job 7: Notification
+  notify:
+    name: Notify Status
+    runs-on: ubuntu-24.04
+    needs: [deploy]
+    if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    
+    steps:
+      - name: Send notification
+        run: |
+          if [ "${{ needs.deploy.result }}" == "success" ]; then
+            echo "✅ Deployment to production successful!"
+            echo "🌐 Application: http://36.255.71.22:3000"
+            echo "📊 Health: http://36.255.71.22:3000/health"
+            echo "📈 Metrics: http://36.255.71.22:9090 (Prometheus)"
+            echo "📊 Dashboard: http://36.255.71.22:3001 (Grafana)"
+          else
+            echo "❌ Deployment failed!"
+            exit 1
+          fi

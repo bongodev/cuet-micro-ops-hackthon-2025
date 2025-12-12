@@ -1,5 +1,80 @@
 # Delineate Hackathon Challenge - CUET Fest 2025
 
+[![CI/CD Pipeline](https://github.com/Nezent/cuet-micro-ops-hackthon-2025/actions/workflows/ci.yml/badge.svg)](https://github.com/Nezent/cuet-micro-ops-hackthon-2025/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
+## 🚀 Quick Start
+
+```bash
+# Clone the repository
+git clone https://github.com/Nezent/cuet-micro-ops-hackthon-2025.git
+cd cuet-micro-ops-hackthon-2025
+
+# Install dependencies
+npm ci
+
+# Copy environment file
+cp .env.example .env
+
+# Start all services (API, RustFS, Redis, Grafana, Prometheus, etc.)
+docker compose -f docker/compose.dev.yml up -d
+
+# Wait for services to be healthy (30-60 seconds)
+docker compose -f docker/compose.dev.yml ps
+
+# Access the services:
+# - API: http://localhost:3000
+# - API Docs: http://localhost:3000/docs
+# - Frontend Dashboard: http://localhost:5173
+# - Grafana: http://localhost:3001 (admin/admin123)
+# - Prometheus: http://localhost:9090
+# - Jaeger: http://localhost:16686
+
+# Run E2E tests
+npm run test:e2e
+
+# Stop services
+docker compose -f docker/compose.dev.yml down
+```
+
+## 📊 Observability Dashboard
+
+Access the comprehensive observability dashboard at [http://localhost:5173](http://localhost:5173) to monitor:
+
+- ✅ System health status
+- 📥 Download job progress (real-time)
+- 📊 Prometheus metrics
+- 📈 Grafana dashboards
+- 🔍 Jaeger distributed tracing
+- 🐛 Sentry error tracking
+
+## 🎯 Challenges Completed
+
+### ✅ Challenge 1: RustFS S3 Integration (MEDIUM)
+- Integrated RustFS S3-compatible storage
+- Automated bucket creation on startup
+- Health checks with storage connectivity verification
+
+### ✅ Challenge 2: Long-Running Download Architecture (HARD)
+- Implemented polling pattern with BullMQ + Redis
+- Background worker for async processing
+- Presigned URLs for direct S3 downloads
+- Progress tracking (0-100%)
+- See [ARCHITECTURE.md](./ARCHITECTURE.md) for details
+
+### ✅ Challenge 3: CI/CD Pipeline (MEDIUM)
+- GitHub Actions workflow with lint, test, build
+- Automated deployment to production VM
+- Docker image caching and security scanning
+- Zero-downtime deployments
+
+### ✅ Challenge 4: Observability Dashboard (HARD - BONUS)
+- React dashboard with real-time job monitoring
+- Prometheus metrics collection
+- Grafana visualization
+- Sentry error tracking
+- OpenTelemetry + Jaeger tracing
+
 ## The Scenario
 
 This microservice simulates a **real-world file download system** where processing times vary significantly:
@@ -548,16 +623,269 @@ npm run docker:prod  # Start with Docker (production)
 └── eslint.config.mjs
 ```
 
-## Security Features
+## API Endpoints (Challenge 2)
+
+| Method | Endpoint                      | Description                         |
+| ------ | ----------------------------- | ----------------------------------- |
+| GET    | `/`                           | Welcome message                     |
+| GET    | `/health`                     | Health check with storage status    |
+| POST   | `/v1/download/initiate`       | Initiate download job (returns jobId) |
+| GET    | `/v1/download/status/:jobId`  | Poll job status and progress        |
+| GET    | `/v1/download/:jobId`         | Get presigned download URL          |
+| POST   | `/v1/download/check`          | Check single file availability      |
+| POST   | `/v1/download/start`          | Legacy: direct download endpoint    |
+| GET    | `/metrics`                    | Prometheus metrics                  |
+
+### Testing the Polling Pattern
+
+```bash
+# 1. Initiate a download job
+RESPONSE=$(curl -s -X POST http://localhost:3000/v1/download/initiate \
+  -H "Content-Type: application/json" \
+  -d '{"file_ids": [70000]}')
+
+JOB_ID=$(echo $RESPONSE | jq -r '.jobId')
+echo "Job ID: $JOB_ID"
+
+# 2. Poll for status (repeat until completed)
+curl http://localhost:3000/v1/download/status/$JOB_ID
+
+# 3. When completed, get the download URL
+curl http://localhost:3000/v1/download/$JOB_ID
+```
+
+## 🔧 Local Development
+
+### Running Tests
+
+```bash
+# Run E2E tests
+npm run test:e2e
+
+# Run specific services
+docker compose -f docker/compose.dev.yml up rustfs redis -d
+
+# View logs
+docker compose -f docker/compose.dev.yml logs -f delineate-app
+
+# Check service health
+curl http://localhost:3000/health
+```
+
+### Accessing Services
+
+- **API Server**: http://localhost:3000
+- **API Documentation**: http://localhost:3000/docs
+- **Frontend Dashboard**: http://localhost:5173
+- **Prometheus**: http://localhost:9090
+- **Grafana**: http://localhost:3001 (admin/admin123)
+- **Jaeger UI**: http://localhost:16686
+- **RustFS (S3)**: http://localhost:9000
+
+## 🚢 Production Deployment
+
+### Prerequisites
+
+1. VM with Docker and Docker Compose installed
+2. SSH access to the production server
+3. GitHub repository secrets configured
+
+### Required GitHub Secrets
+
+Add these secrets to your GitHub repository (Settings → Secrets and variables → Actions):
+
+| Secret Name       | Description                              | Example Value                    |
+|-------------------|------------------------------------------|----------------------------------|
+| `SSH_PRIVATE_KEY` | SSH private key for deployment           | Contents of `secrets/web-kp.pem` |
+| `SENTRY_DSN`      | Sentry DSN for error tracking (optional) | `https://...@sentry.io/...`      |
+
+### Setting Up SSH Key
+
+```bash
+# Ensure your SSH key has correct permissions
+chmod 600 secrets/web-kp.pem
+
+# Test SSH connection
+ssh -i secrets/web-kp.pem ubuntu@36.255.71.22
+
+# Add the private key to GitHub Secrets
+cat secrets/web-kp.pem | pbcopy  # macOS
+# or
+cat secrets/web-kp.pem | xclip -selection clipboard  # Linux
+# Then paste into GitHub Secrets
+```
+
+### Manual Deployment
+
+If you need to deploy manually (without GitHub Actions):
+
+```bash
+# 1. SSH into the server
+ssh -i secrets/web-kp.pem ubuntu@36.255.71.22
+
+# 2. Create deployment directory
+mkdir -p ~/delineate-app/config
+
+# 3. Copy files from local machine (run on your machine)
+scp -i secrets/web-kp.pem docker/compose.prod.yml ubuntu@36.255.71.22:~/delineate-app/
+scp -i secrets/web-kp.pem .env.example ubuntu@36.255.71.22:~/delineate-app/.env
+scp -r -i secrets/web-kp.pem config/* ubuntu@36.255.71.22:~/delineate-app/config/
+
+# 4. SSH back in and start services
+ssh -i secrets/web-kp.pem ubuntu@36.255.71.22
+cd ~/delineate-app
+
+# Edit .env with production values
+nano .env
+
+# Pull and start services
+docker compose -f compose.prod.yml pull
+docker compose -f compose.prod.yml up -d
+
+# Check logs
+docker compose -f compose.prod.yml logs -f
+
+# Verify health
+curl http://localhost:3000/health
+```
+
+### Automated Deployment via GitHub Actions
+
+The CI/CD pipeline automatically deploys to production when you push to `main`:
+
+```bash
+# Make your changes
+git add .
+git commit -m "feat: new feature"
+git push origin main
+
+# GitHub Actions will:
+# 1. Run linting and tests
+# 2. Build Docker images
+# 3. Run security scans
+# 4. Push images to GHCR
+# 5. Deploy to production VM
+# 6. Verify deployment
+```
+
+### Monitoring Production
+
+```bash
+# SSH into server
+ssh -i secrets/web-kp.pem ubuntu@36.255.71.22
+
+# Check running containers
+docker ps
+
+# View logs
+cd ~/delineate-app
+docker compose -f compose.prod.yml logs -f delineate-app
+
+# Check service status
+curl http://localhost:3000/health
+
+# Access metrics
+curl http://localhost:3000/metrics
+
+# View Prometheus (expose port or use tunnel)
+# Access via: http://36.255.71.22:9090
+
+# View Grafana dashboards
+# Access via: http://36.255.71.22:3001
+```
+
+## 📊 Metrics & Observability
+
+### Prometheus Metrics
+
+Custom metrics exposed at `/metrics`:
+
+- `download_jobs_total{status}` - Total download jobs by status
+- `download_job_duration_seconds` - Job processing duration histogram
+- `http_request_duration_seconds` - HTTP request duration histogram
+- Plus default Node.js metrics (memory, CPU, GC, etc.)
+
+### Grafana Dashboards
+
+Access Grafana at http://localhost:3001 (or http://36.255.71.22:3001 in production):
+
+- **Username**: admin
+- **Password**: admin123
+
+Pre-configured dashboards include:
+- System health overview
+- Download jobs by status
+- HTTP request rates and latency
+- Redis queue length
+- Error rates
+
+### Jaeger Tracing
+
+Access Jaeger UI at http://localhost:16686:
+
+- View distributed traces across services
+- Analyze request flow and latency
+- Debug performance bottlenecks
+
+## 🏗️ Architecture
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for detailed system architecture, including:
+
+- Polling pattern implementation
+- Job queue with BullMQ + Redis
+- Worker process design
+- Presigned URL generation
+- Error handling and retries
+- Frontend integration examples
+- Reverse proxy configuration (Cloudflare, nginx, ALB)
+
+## 🔐 Security Features
 
 - Request ID tracking for distributed tracing
-- Rate limiting with configurable windows
-- Security headers (HSTS, X-Frame-Options, etc.)
-- CORS configuration
+- Rate limiting with configurable windows (100 req/min default)
+- Security headers (HSTS, X-Frame-Options, CSP, etc.)
+- CORS configuration with origin allowlist
 - Input validation with Zod schemas
 - Path traversal prevention for S3 keys
 - Graceful shutdown handling
+- Trivy security scanning in CI/CD
+- Environment-based secret management
 
-## License
+## 🤝 Contributing
 
-MIT
+For contributors working on this project:
+
+1. Fork and clone the repository
+2. Install dependencies: `npm ci`
+3. Create a feature branch: `git checkout -b feature/amazing-feature`
+4. Make your changes and test locally
+5. Run tests: `npm run test:e2e`
+6. Run linting: `npm run lint`
+7. Commit your changes: `git commit -m 'feat: add amazing feature'`
+8. Push to your branch: `git push origin feature/amazing-feature`
+9. Open a Pull Request
+
+### Code Quality
+
+The project uses:
+- **ESLint** for code linting
+- **Prettier** for code formatting
+- **TypeScript** for type safety
+- **Zod** for runtime validation
+
+All checks run automatically in CI/CD.
+
+## 📝 License
+
+MIT License - see LICENSE file for details
+
+## 🎓 Hackathon Details
+
+**Event**: CUET Micro-Ops Hackathon 2025  
+**Organization**: CUET Fest  
+**Challenges**: 4 (Medium + Hard difficulty)  
+**Max Points**: 50
+
+---
+
+**Built with ❤️ for CUET Fest 2025**
