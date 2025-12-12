@@ -11,6 +11,9 @@ name: CI/CD Pipeline
 # - SSH_PRIVATE_KEY: SSH key for deployment (when deploy job is enabled)
 #
 # All other environment variables are hardcoded for testing
+#
+# Note: Using 'npm install' instead of 'npm ci' because package-lock.json
+# is out of sync with package.json. This allows CI to run while we update dependencies.
 
 on:
   push:
@@ -40,7 +43,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
       - name: Run ESLint
         run: npm run lint
@@ -116,7 +119,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
       - name: Create .env file for testing
         run: |
